@@ -93,9 +93,12 @@ export function buildSky({ scene, renderer, preset }, clock, weather) {
   return {
     sky, sun, rain, hemi,
     get rainOn() { return rain.mesh.visible; },
+    // 0 = no shadow. A sun that already casts one keeps castShadow and only stops drawing it: without it the shader of
+    // every material changes, and compiling the whole city again froze the game for 3-18 s in WebGL2.
     setShadows(size) {
-      sun.castShadow = size > 0;
-      if (size > 0) { sun.shadow.mapSize.set(size, size); sun.shadow.map?.dispose(); sun.shadow.map = null; }
+      const on = size > 0;
+      sun.shadow.intensity = on ? 1 : 0; sun.shadow.autoUpdate = on;
+      if (on) { sun.castShadow = true; sun.shadow.mapSize.set(size, size); sun.shadow.map?.dispose(); sun.shadow.map = null; }
     },
     // per frame: lights, fog, exposure, sky and the reflection map
     update(dt, target, camera) {

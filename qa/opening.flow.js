@@ -67,8 +67,11 @@ if (params.get('audit') !== 'language-failure' && !play.disabled) {
 }
 if (params.get('audit') === 'play' && !play.disabled) {
   play.click(); await wait(500);
-  const welcome=document.querySelector('#toasts .toast');
-  check('welcome feedback remains visible', !!welcome && getComputedStyle(welcome).opacity !== '0');
+  // wait for the first painted frame, not for a fixed time: the GPU may still be compiling the city
+  const readable = () => { const el = document.querySelector('#toasts .toast'); return !!el && +getComputedStyle(el).opacity > .9; };
+  check('welcome feedback becomes readable', await until(readable, 30000));
+  await wait(2000);
+  check('welcome feedback stays long enough to read', readable());
   check('play starts the actual city', document.getElementById('boot').hidden && !document.getElementById('hud').hidden && window.__isgame?.game.started);
   document.getElementById('pause-btn').click(); await wait(100);
   check('pause works', !document.getElementById('pause').hidden && window.__isgame?.game.paused);

@@ -33,6 +33,15 @@ export async function createRenderer(container, preset) {
   return { renderer, backend };
 }
 
+// Resolves when the GPU has finished everything sent so far (WebGPU only), or after `ms` so a slow driver cannot keep
+// the player out.
+export function gpuIdle(renderer, ms = 60000) {
+  const queue = renderer.backend?.device?.queue;
+  if (!queue) return Promise.resolve();
+  let timer;
+  return Promise.race([queue.onSubmittedWorkDone(), new Promise((r) => { timer = setTimeout(r, ms); })]).catch(() => {}).finally(() => clearTimeout(timer));
+}
+
 export class Pipeline {
   constructor(renderer, scene, camera) {
     this.camera = camera;
@@ -90,7 +99,8 @@ export class Pipeline {
     c = vec4(grade(c.rgb), c.a);
     if (options.bloom) c = c.add(this.bloomNode);
     if (options.motionBlur) c = motionBlur(c, this.velocity.mul(this.blur));
-    if (options.aa === 'traa') c = traa(c, this.depth, this.velocity, this.camera);
+    this.traaNode = options.aa === 'traa' ? traa(c, this.depth, this.velocity, this.camera) : null;
+    if (this.traaNode) c = this.traaNode;
     c = vec4(c.rgb.mul(this.vignette), 1);
     if (options.aa === 'fxaa' || options.grain) {
       // FXAA and grain work on display colours: tone-map here instead of at the very end
@@ -110,6 +120,25 @@ export class Pipeline {
     this.bloomNode.strength.value = 0.15 + 0.45 * n;
     this.bloomNode.threshold.value = 1.4 - 0.58 * n;
   }
+
+  // Compiles the whole city ahead of the first frame, for exactly the pass that will draw it. The shaders must come out
+  // identical to the ones of render(), or the GPU compiles everything twice: the same four targets (hence the scene
+  // pass, not renderer.compileAsync) and the same un-jittered projection that TRAA gives to the velocity while it draws.
+  // three.js 0.186.1 waits for each pipeline before asking for the next; collecting the promises lets the browser
+  // compile them side by side, which takes less than half the time. Both details are private to that version: check
+  // them with qa/warmup.test.mjs after an upgrade.
+  async compile() {
+    const { renderer } = this.pipeline, { backend } = renderer, pending = [];
+    const create = backend.createRenderPipeline;
+    backend.createRenderPipeline = function (object, promises) { return create.call(this, object, promises ? pending : promises); };
+    velocity.setProjectionMatrix(this.traaNode?._originalProjectionMatrix ?? null);
+    try { await this.scenePass.compileAsync(renderer); } finally {
+      delete backend.createRenderPipeline;   // back to the class method
+      velocity.setProjectionMatrix(null);
+      await Promise.allSettled(pending);
+    }
+  }
+
   render() { this.pipeline.render(); }
 }
 

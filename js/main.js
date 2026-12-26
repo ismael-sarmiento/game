@@ -3,14 +3,14 @@
 import * as THREE from 'three/webgpu';
 import RAPIER from 'rapier';
 import { CONFIG } from './config.js';
-import { createRenderer, Pipeline } from './core/renderer.js';
+import { createRenderer, gpuIdle, Pipeline } from './core/renderer.js';
 import { PRESETS, initialLevel, isQualityLevel, AutoQuality, isTouch, effects } from './core/quality.js';
 import { Input } from './core/input.js';
 import { Audio } from './core/audio.js';
 import { save } from './core/save.js';
 import { padNav } from './game/padnav.js';
 import { loadLang, t, pickLang, rememberLang, getLang } from './core/i18n.js';
-import { initGameOpening } from './opening.js?v=20261126a';
+import { initGameOpening } from './opening.js?v=20261226a';
 import { buildCity } from './world/city.js';
 import { loadTextures } from './world/textures.js';
 import { loadKit } from './world/kit.js';
@@ -229,7 +229,8 @@ async function boot() {
     sky.rain.setCount(preset.rain);
     traffic.setCount(preset.traffic);
     walkers.setCount(CROWD[next]);
-    pool.forEach((l) => { l.visible = preset.lights; });
+    // faded out, not hidden: fewer lights would change the shader of every material (see sky.setShadows)
+    if (!preset.lights) pool.forEach((l) => { l.userData.target = 0; });
     if (auto) game.hud.toast(t('hud.qualityAuto', { level: t(`settings.${next}`) }));
   }
   // slow frames: first give up the heaviest effects left on Auto, then step the level down
@@ -244,19 +245,24 @@ async function boot() {
 
   // warm-up: compile every pipeline before the player sees the city
   progress(78, backend === 'WebGL2' ? 'boot.loadingShadersSlow' : 'boot.loadingShaders'); await nextFrame();
+  const slow = setTimeout(() => progress(85, 'boot.loadingShadersSlow'), 8000);   // a first visit: say it may take a while
   camera.position.set(30, 6, 60); camera.lookAt(0, 4, 0);
-  try { await renderer.compileAsync(scene, camera); } catch { /* compiled lazily instead */ }
   // render a few frames at noon, dusk and night behind the title card so no shader compiles mid-game
   const savedHour = clock.hour, savedMode = clock.mode;
   for (const h of [13, 17.6, 22]) {
     clock.mode = 'fixed'; clock.hour = h; clock.update(0);
     sky.update(0.016, new THREE.Vector3(), camera);
     renderer.toneMappingExposure = sky.exposure(); pipeline.setNight(clock.night);
+    if (h === 13) { try { await pipeline.compile(); } catch { /* compiled lazily instead */ } }
     pipeline.render(); await nextFrame();
   }
   clock.mode = savedMode; clock.hour = savedHour; clock.update(0);
   ambient.plane.visible = ambient.heli.visible = false;   // shown only for the warm-up; they fly in later
   pipeline.render();
+  // «Jugar» only when the city can really be drawn: on a first visit the GPU process keeps compiling for a while after
+  // the last warm-up frame, and until it ends the screen is frozen
+  await gpuIdle(renderer);
+  clearTimeout(slow);
   progress(100, 'boot.ready');
   $('boot').classList.add('ready');   // the bar has done its job: Play takes its place
 

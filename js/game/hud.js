@@ -75,7 +75,9 @@ export class Hud {
     el.textContent = text;
     box.appendChild(el);
     while (box.children.length > 3) box.firstChild.remove();
-    setTimeout(() => el.remove(), 4300);
+    // the 4.3 s count from the first painted frame, like the CSS animation: while the GPU still compiles the city no
+    // frame is drawn, and a message must not expire before anyone could read it
+    requestAnimationFrame(() => setTimeout(() => el.remove(), 4300));
   }
 
   prompt(key, label) {
